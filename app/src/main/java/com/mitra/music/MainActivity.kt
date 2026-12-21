@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Slider
 import kotlinx.coroutines.delay
 import androidx.core.content.ContextCompat
@@ -308,6 +309,7 @@ class MainActivity : ComponentActivity() {
         onNext: () -> Unit,
         onPrevious: () -> Unit
     ) {
+        var showNowPlaying by remember { mutableStateOf(false) }
         var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
         var liveDuration by remember(currentTitle) { mutableLongStateOf(currentDuration) }
         LaunchedEffect(isPlaying, currentTitle) {
@@ -387,11 +389,11 @@ class MainActivity : ComponentActivity() {
                         AsyncImage(
                             model = currentTrack?.coverUri,
                             contentDescription = "Now playing album art",
-                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF303030)),
+                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF303030)).clickable { showNowPlaying = true },
                             contentScale = ContentScale.Crop
                         )
                         Spacer(Modifier.size(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).clickable { showNowPlaying = true }) {
                             Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                             Spacer(Modifier.height(4.dp))
                             Text(currentTitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -416,6 +418,49 @@ class MainActivity : ComponentActivity() {
                         Text(if (shuffleEnabled) "🔀 Shuffle On" else "Shuffle Off", color = if (shuffleEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(vertical = 5.dp))
                         Text(if (repeatEnabled) "Repeat: All" else "Repeat: Off", color = if (repeatEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleRepeat).padding(vertical = 5.dp))
                     }
+                }
+            }
+        }
+        if (showNowPlaying) {
+            Dialog(onDismissRequest = { showNowPlaying = false }) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().background(Background, RoundedCornerShape(28.dp)).padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("NOW PLAYING", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("⌄", color = Color.White, fontSize = 26.sp, modifier = Modifier.clickable { showNowPlaying = false })
+                    }
+                    Spacer(Modifier.height(24.dp))
+                    AsyncImage(
+                        model = currentTrack?.coverUri,
+                        contentDescription = "Large album artwork",
+                        modifier = Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(22.dp)).background(Card),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(Modifier.height(24.dp))
+                    Text(currentTitle, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(currentTrack?.artist ?: "Mitra Music", color = Muted, fontSize = 14.sp, maxLines = 1)
+                    Spacer(Modifier.height(18.dp))
+                    Slider(
+                        value = if (liveDuration > 0L) livePosition.coerceIn(0L, liveDuration).toFloat() else 0f,
+                        onValueChange = { onSeek(it.toLong()) },
+                        valueRange = 0f..liveDuration.coerceAtLeast(1L).toFloat(),
+                        enabled = liveDuration > 0L
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatDuration(livePosition), color = Muted, fontSize = 11.sp)
+                        Text(formatDuration(liveDuration), color = Muted, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Text("⤨", color = if (shuffleEnabled) Gold else Muted, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onToggleShuffle))
+                        Text("|◀", color = Color.White, fontSize = 28.sp, modifier = Modifier.clickable(onClick = onPrevious))
+                        Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 38.sp, modifier = Modifier.clickable(onClick = onTogglePlayback))
+                        Text("▶|", color = Color.White, fontSize = 28.sp, modifier = Modifier.clickable(onClick = onNext))
+                        Text("↻", color = if (repeatEnabled) Gold else Muted, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onToggleRepeat))
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }
