@@ -305,7 +305,16 @@ class MainActivity : ComponentActivity() {
                 currentDuration = controller?.duration?.takeIf { it > 0L } ?: 0L
                 delay(500)
             }
-        }\n        val visibleSongs = songs.withIndex().filter { (_, song) ->
+        }\n        var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
+        var liveDuration by remember(currentTitle) { mutableLongStateOf(currentDuration) }
+        LaunchedEffect(isPlaying, currentTitle) {
+            while (true) {
+                livePosition = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                liveDuration = controller?.duration?.takeIf { it > 0L } ?: 0L
+                delay(500)
+            }
+        }
+        val visibleSongs = songs.withIndex().filter { (_, song) ->
             val matchesSearch = song.title.contains(searchQuery, true) || song.artist.contains(searchQuery, true)
             val matchesLibrary = when (selectedLibrary) {
                 "Favourites" -> favourites.contains(song.uri.toString())
@@ -365,6 +374,17 @@ class MainActivity : ComponentActivity() {
                 Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF202020), RoundedCornerShape(17.dp)).padding(13.dp)) {
                     Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.4.sp)
                     Text(currentTitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Slider(
+                        value = if (liveDuration > 0L) livePosition.coerceIn(0L, liveDuration).toFloat() else 0f,
+                        onValueChange = { onSeek(it.toLong()) },
+                        valueRange = 0f..liveDuration.coerceAtLeast(1L).toFloat(),
+                        enabled = liveDuration > 0L,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatDuration(livePosition), color = Muted, fontSize = 10.sp)
+                        Text(formatDuration(liveDuration), color = Muted, fontSize = 10.sp)
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         Text(if (shuffleEnabled) "🔀" else "Shuffle", color = if (shuffleEnabled) Gold else Muted, fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(6.dp))
