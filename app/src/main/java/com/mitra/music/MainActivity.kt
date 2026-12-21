@@ -24,9 +24,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,25 +53,26 @@ private val Gold = Color(0xFFE5B95C)
 private val Card = Color(0xFF171717)
 private val Muted = Color(0xFF9A9A9A)
 
-private data class AudioTrack(
-    val title: String,
-    val artist: String,
-    val uri: Uri
-)
+private data class AudioTrack(val title: String, val artist: String, val uri: Uri)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val songs = mutableStateListOf<AudioTrack>()
+    private val favourites = mutableStateListOf<String>()
+    private val playlistNames = mutableStateListOf<String>()
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
     private var statusMessage by mutableStateOf("Tap Scan device to find your music.")
+    private var searchQuery by mutableStateOf("")
+    private var selectedLibrary by mutableStateOf("All Songs")
+    private var showCreatePlaylist by mutableStateOf(false)
+    private var newPlaylistName by mutableStateOf("")
+
+    private val preferences by lazy { getSharedPreferences("mitra_music_library", MODE_PRIVATE) }
 
     private val playerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(playing: Boolean) {
-            isPlaying = playing
-        }
-
+        override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             currentTitle = mediaItem?.mediaMetadata?.title?.toString() ?: "Nothing playing"
         }
@@ -82,16 +86,32 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        favourites.addAll(preferences.getStringSet("favourites", emptySet()) ?: emptySet())
+        playlistNames.addAll(preferences.getStringSet("playlist_names", emptySet()) ?: emptySet())
         connectPlaybackService()
         setContent {
             MaterialTheme {
                 MitraMusicHome(
                     songs = songs,
+                    favourites = favourites,
+                    playlistNames = playlistNames,
+                    selectedLibrary = selectedLibrary,
+                    searchQuery = searchQuery,
                     currentTitle = currentTitle,
                     isPlaying = isPlaying,
                     statusMessage = statusMessage,
+                    showCreatePlaylist = showCreatePlaylist,
+                    newPlaylistName = newPlaylistName,
+                    onSearchChange = { searchQuery = it },
+                    onSelectLibrary = { selectedLibrary = it },
+                    onCreatePlaylistClick = { newPlaylistName = ""; showCreatePlaylist = true },
+                    onPlaylistNameChange = { newPlaylistName = it },
+                    onCreatePlaylist = { createPlaylist() },
+                    onDismissPlaylist = { showCreatePlaylist = false },
                     onScan = { scanDeviceAudio() },
                     onPlaySong = { index -> playSong(index) },
+                    onToggleFavourite = { song -> toggleFavourite(song) },
+                    onAddToPlaylist = { song -> addToSelectedPlaylist(song) },
                     onTogglePlayback = { togglePlayback() },
                     onNext = { skipNext() },
                     onPrevious = { skipPrevious() }
@@ -115,29 +135,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanDeviceAudio() {
-        val permission = if (Build.VERSION.SDK_INT >= 33) {
-            Manifest.permission.READ_MEDIA_AUDIO
-        } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        }
+        val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
+        else Manifest.permission.READ_EXTERNAL_STORAGE
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
             loadSongs()
-        } else {
-            audioPermissionLauncher.launch(permission)
-        }
+        } else audioPermissionLauncher.launch(permission)
     }
 
     private fun loadSongs() {
         songs.clear()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST
-        )
+        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-
         try {
             contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
@@ -146,14 +156,12 @@ class MainActivity : ComponentActivity() {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown title"
-                    val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() }
-                        ?: "Unknown artist"
+                    val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() } ?: "Unknown artist"
                     songs.add(AudioTrack(title, artist, ContentUris.withAppendedId(collection, id)))
                 }
             }
-            statusMessage = if (songs.isEmpty()) {
-                "No music found. Add audio files to your phone and scan again."
-            } else "${songs.size} songs found on this device."
+            statusMessage = if (songs.isEmpty()) "No music found. Add audio files to your phone and scan again."
+            else "${songs.size} songs found on this device."
         } catch (_: SecurityException) {
             statusMessage = "Permission issue. Please allow music and audio access."
         }
@@ -165,18 +173,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (index !in songs.indices) return
-        val mediaItems = songs.map { song ->
-            MediaItem.Builder()
-                .setUri(song.uri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(song.title)
-                        .setArtist(song.artist)
-                        .build()
-                )
-                .build()
+        val items = songs.map { song ->
+            MediaItem.Builder().setUri(song.uri).setMediaMetadata(
+                MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).build()
+            ).build()
         }
-        musicPlayer.setMediaItems(mediaItems, index, 0L)
+        musicPlayer.setMediaItems(items, index, 0L)
         musicPlayer.prepare()
         musicPlayer.play()
     }
@@ -185,29 +187,50 @@ class MainActivity : ComponentActivity() {
         val musicPlayer = controller ?: return
         if (musicPlayer.mediaItemCount == 0) {
             if (songs.isNotEmpty()) playSong(0)
-        } else if (musicPlayer.isPlaying) {
-            musicPlayer.pause()
-        } else {
-            musicPlayer.play()
-        }
+        } else if (musicPlayer.isPlaying) musicPlayer.pause() else musicPlayer.play()
     }
 
     private fun skipNext() {
-        val musicPlayer = controller ?: return
-        if (musicPlayer.mediaItemCount > 0 && musicPlayer.hasNextMediaItem()) {
-            musicPlayer.seekToNextMediaItem()
-            musicPlayer.play()
-        }
+        val p = controller ?: return
+        if (p.mediaItemCount > 0 && p.hasNextMediaItem()) { p.seekToNextMediaItem(); p.play() }
     }
 
     private fun skipPrevious() {
-        val musicPlayer = controller ?: return
-        if (musicPlayer.mediaItemCount > 0) {
-            if (musicPlayer.currentPosition > 3000L) musicPlayer.seekTo(0L)
-            else if (musicPlayer.hasPreviousMediaItem()) musicPlayer.seekToPreviousMediaItem()
-            musicPlayer.play()
+        val p = controller ?: return
+        if (p.mediaItemCount > 0) {
+            if (p.currentPosition > 3000L) p.seekTo(0L)
+            else if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
+            p.play()
         }
     }
+
+    private fun toggleFavourite(song: AudioTrack) {
+        val key = song.uri.toString()
+        if (favourites.contains(key)) favourites.remove(key) else favourites.add(key)
+        preferences.edit().putStringSet("favourites", favourites.toSet()).apply()
+    }
+
+    private fun createPlaylist() {
+        val name = newPlaylistName.trim()
+        if (name.isNotEmpty() && !playlistNames.contains(name) && name != "All Songs" && name != "Favourites") {
+            playlistNames.add(name)
+            preferences.edit().putStringSet("playlist_names", playlistNames.toSet()).apply()
+            selectedLibrary = name
+        }
+        showCreatePlaylist = false
+    }
+
+    private fun addToSelectedPlaylist(song: AudioTrack) {
+        if (!playlistNames.contains(selectedLibrary)) return
+        val key = "playlist_$selectedLibrary"
+        val items = (preferences.getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
+        items.add(song.uri.toString())
+        preferences.edit().putStringSet(key, items).apply()
+        statusMessage = "Added to $selectedLibrary."
+    }
+
+    private fun playlistUris(name: String): Set<String> =
+        preferences.getStringSet("playlist_$name", emptySet()) ?: emptySet()
 
     override fun onDestroy() {
         controller?.removeListener(playerListener)
@@ -216,79 +239,140 @@ class MainActivity : ComponentActivity() {
         controllerFuture = null
         super.onDestroy()
     }
-}
 
-@androidx.compose.runtime.Composable
-private fun MitraMusicHome(
-    songs: List<AudioTrack>,
-    currentTitle: String,
-    isPlaying: Boolean,
-    statusMessage: String,
-    onScan: () -> Unit,
-    onPlaySong: (Int) -> Unit,
-    onTogglePlayback: () -> Unit,
-    onNext: () -> Unit,
-    onPrevious: () -> Unit
-) {
-    Surface(modifier = Modifier.fillMaxSize(), color = Background) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 24.dp)
-        ) {
-            Text("MITRA MUSIC", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-            Spacer(modifier = Modifier.height(22.dp))
-            Text("Your music.\nYour world.", color = Color.White, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text("Offline music from your phone", color = Muted, fontSize = 13.sp)
-            Spacer(modifier = Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onScan).padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text("SCAN DEVICE", color = Gold, fontSize = 11.sp, letterSpacing = 1.5.sp)
-                    Text("Find music on this phone", color = Color.White, fontSize = 14.sp)
-                }
-                Text("↻", color = Gold, fontSize = 26.sp)
+    @androidx.compose.runtime.Composable
+    private fun MitraMusicHome(
+        songs: List<AudioTrack>,
+        favourites: List<String>,
+        playlistNames: List<String>,
+        selectedLibrary: String,
+        searchQuery: String,
+        currentTitle: String,
+        isPlaying: Boolean,
+        statusMessage: String,
+        showCreatePlaylist: Boolean,
+        newPlaylistName: String,
+        onSearchChange: (String) -> Unit,
+        onSelectLibrary: (String) -> Unit,
+        onCreatePlaylistClick: () -> Unit,
+        onPlaylistNameChange: (String) -> Unit,
+        onCreatePlaylist: () -> Unit,
+        onDismissPlaylist: () -> Unit,
+        onScan: () -> Unit,
+        onPlaySong: (Int) -> Unit,
+        onToggleFavourite: (AudioTrack) -> Unit,
+        onAddToPlaylist: (AudioTrack) -> Unit,
+        onTogglePlayback: () -> Unit,
+        onNext: () -> Unit,
+        onPrevious: () -> Unit
+    ) {
+        val visibleSongs = songs.withIndex().filter { (_, song) ->
+            val matchesSearch = song.title.contains(searchQuery, true) || song.artist.contains(searchQuery, true)
+            val matchesLibrary = when (selectedLibrary) {
+                "Favourites" -> favourites.contains(song.uri.toString())
+                "All Songs" -> true
+                else -> playlistUris(selectedLibrary).contains(song.uri.toString())
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(statusMessage, color = Muted, fontSize = 12.sp)
-            Spacer(modifier = Modifier.height(12.dp))
-            Text("ALL SONGS  •  ${songs.size}", color = Gold, fontSize = 12.sp, letterSpacing = 1.sp)
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(songs) { index, song ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(14.dp))
-                            .clickable { onPlaySong(index) }.padding(horizontal = 14.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("♫", color = Gold, fontSize = 22.sp)
-                        Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(song.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            Text(song.artist, color = Muted, fontSize = 11.sp, maxLines = 1)
+            matchesSearch && matchesLibrary
+        }
+        Surface(modifier = Modifier.fillMaxSize(), color = Background) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp)) {
+                Text("MITRA MUSIC", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
+                Spacer(Modifier.height(14.dp))
+                Text("Your music.\nYour world.", color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Search songs or artists") }
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryChip("All Songs", selectedLibrary == "All Songs", onSelectLibrary)
+                    LibraryChip("Favourites", selectedLibrary == "Favourites", onSelectLibrary)
+                    LibraryChip("＋ Playlist", false) { onCreatePlaylistClick() }
+                }
+                if (playlistNames.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        playlistNames.forEach { name -> LibraryChip(name, selectedLibrary == name, onSelectLibrary) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(14.dp)).clickable(onClick = onScan).padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("SCAN DEVICE", color = Gold, fontSize = 11.sp, letterSpacing = 1.3.sp)
+                        Text("Find music on this phone", color = Color.White, fontSize = 13.sp)
+                    }
+                    Text("↻", color = Gold, fontSize = 24.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(statusMessage, color = Muted, fontSize = 11.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("${selectedLibrary.uppercase()}  •  ${visibleSongs.size}", color = Gold, fontSize = 11.sp, letterSpacing = 1.sp)
+                LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    itemsIndexed(visibleSongs) { _, entry ->
+                        val originalIndex = entry.index
+                        val song = entry.value
+                        val isFavourite = favourites.contains(song.uri.toString())
+                        Row(
+                            modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(13.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).clickable { onPlaySong(originalIndex) }) {
+                                Text(song.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(song.artist, color = Muted, fontSize = 11.sp, maxLines = 1)
+                            }
+                            Text(if (isFavourite) "★" else "☆", color = Gold, fontSize = 21.sp,
+                                modifier = Modifier.clickable { onToggleFavourite(song) }.padding(horizontal = 7.dp))
+                            if (playlistNames.contains(selectedLibrary)) {
+                                Text("＋", color = Gold, fontSize = 21.sp,
+                                    modifier = Modifier.clickable { onAddToPlaylist(song) }.padding(start = 7.dp))
+                            }
+                            Text("▶", color = Gold, fontSize = 14.sp,
+                                modifier = Modifier.clickable { onPlaySong(originalIndex) }.padding(start = 10.dp))
                         }
-                        Text("PLAY", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF202020), RoundedCornerShape(17.dp)).padding(13.dp)) {
+                    Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.4.sp)
+                    Text(currentTitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Text("|◀", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(horizontal = 22.dp))
+                        Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 27.sp, modifier = Modifier.clickable(onClick = onTogglePlayback).padding(horizontal = 22.dp))
+                        Text("▶|", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onNext).padding(horizontal = 22.dp))
                     }
                 }
             }
-            Column(
-                modifier = Modifier.fillMaxWidth().background(Color(0xFF202020), RoundedCornerShape(18.dp)).padding(14.dp)
-            ) {
-                Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                Text(currentTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("|◀", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(horizontal = 22.dp))
-                    Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 28.sp, modifier = Modifier.clickable(onClick = onTogglePlayback).padding(horizontal = 22.dp))
-                    Text("▶|", color = Color.White, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onNext).padding(horizontal = 22.dp))
-                }
-            }
+        }
+        if (showCreatePlaylist) {
+            AlertDialog(
+                onDismissRequest = onDismissPlaylist,
+                title = { Text("Create playlist") },
+                text = {
+                    OutlinedTextField(value = newPlaylistName, onValueChange = onPlaylistNameChange, singleLine = true, label = { Text("Playlist name") })
+                },
+                confirmButton = { TextButton(onClick = onCreatePlaylist) { Text("Create") } },
+                dismissButton = { TextButton(onClick = onDismissPlaylist) { Text("Cancel") } }
+            )
         }
     }
+}
+
+@androidx.compose.runtime.Composable
+private fun LibraryChip(label: String, selected: Boolean, onClick: (String) -> Unit) {
+    Text(
+        label,
+        color = if (selected) Background else Gold,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.background(if (selected) Gold else Card, RoundedCornerShape(30.dp))
+            .clickable { onClick(label) }.padding(horizontal = 12.dp, vertical = 9.dp)
+    )
 }
