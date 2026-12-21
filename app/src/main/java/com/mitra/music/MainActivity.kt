@@ -299,13 +299,7 @@ class MainActivity : ComponentActivity() {
         onNext: () -> Unit,
         onPrevious: () -> Unit
     ) {
-        LaunchedEffect(isPlaying, currentTitle) {
-            while (true) {
-                currentPosition = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
-                currentDuration = controller?.duration?.takeIf { it > 0L } ?: 0L
-                delay(500)
-            }
-        }\n        var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
+        var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
         var liveDuration by remember(currentTitle) { mutableLongStateOf(currentDuration) }
         LaunchedEffect(isPlaying, currentTitle) {
             while (true) {
