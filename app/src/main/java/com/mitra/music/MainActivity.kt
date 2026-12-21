@@ -310,6 +310,7 @@ class MainActivity : ComponentActivity() {
         onPrevious: () -> Unit
     ) {
         var showNowPlaying by remember { mutableStateOf(false) }
+        var showQueue by remember { mutableStateOf(false) }
         var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
         var liveDuration by remember(currentTitle) { mutableLongStateOf(currentDuration) }
         LaunchedEffect(isPlaying, currentTitle) {
@@ -415,6 +416,7 @@ class MainActivity : ComponentActivity() {
                         Text(formatDuration(liveDuration), color = Muted, fontSize = 10.sp)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("☷ Queue", color = Gold, fontSize = 10.sp, modifier = Modifier.clickable { showQueue = true }.padding(vertical = 5.dp))
                         Text(if (shuffleEnabled) "🔀 Shuffle On" else "Shuffle Off", color = if (shuffleEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(vertical = 5.dp))
                         Text(if (repeatEnabled) "Repeat: All" else "Repeat: Off", color = if (repeatEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleRepeat).padding(vertical = 5.dp))
                     }
@@ -461,6 +463,43 @@ class MainActivity : ComponentActivity() {
                         Text("↻", color = if (repeatEnabled) Gold else Muted, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onToggleRepeat))
                     }
                     Spacer(Modifier.height(12.dp))
+                }
+            }
+        }
+        if (showQueue) {
+            Dialog(onDismissRequest = { showQueue = false }) {
+                Column(modifier = Modifier.fillMaxWidth().background(Background, RoundedCornerShape(24.dp)).padding(18.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("PLAY QUEUE", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("✕", color = Color.White, modifier = Modifier.clickable { showQueue = false }.padding(6.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    val queueCount = controller?.mediaItemCount ?: 0
+                    if (queueCount == 0) {
+                        Text("Queue is empty. Play a song to start.", color = Muted, fontSize = 13.sp)
+                    } else {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().height(320.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            itemsIndexed((0 until queueCount).toList()) { _, queueIndex ->
+                                val queueItem = controller?.getMediaItemAt(queueIndex)
+                                val queueTitle = queueItem?.mediaMetadata?.title?.toString() ?: "Unknown title"
+                                val queueArtist = queueItem?.mediaMetadata?.artist?.toString() ?: "Unknown artist"
+                                val isCurrent = controller?.currentMediaItemIndex == queueIndex
+                                Row(modifier = Modifier.fillMaxWidth().background(if (isCurrent) Color(0xFF302719) else Card, RoundedCornerShape(12.dp)).clickable {
+                                    controller?.seekTo(queueIndex, 0L)
+                                    controller?.play()
+                                    showQueue = false
+                                }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (isCurrent) "♫" else "${queueIndex + 1}", color = Gold, fontSize = 13.sp)
+                                    Spacer(Modifier.size(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(queueTitle, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text(queueArtist, color = Muted, fontSize = 10.sp, maxLines = 1)
+                                    }
+                                    if (isCurrent) Text("PLAYING", color = Gold, fontSize = 9.sp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
