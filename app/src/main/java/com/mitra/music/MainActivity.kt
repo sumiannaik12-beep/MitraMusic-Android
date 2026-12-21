@@ -1,6 +1,7 @@
 package com.mitra.music
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -38,7 +39,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 
 private val Background = Color(0xFF080808)
 private val Gold = Color(0xFFE5B95C)
@@ -52,24 +57,32 @@ private data class AudioTrack(
 )
 
 class MainActivity : ComponentActivity() {
-    private lateinit var player: ExoPlayer
+    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private val songs = mutableStateListOf<AudioTrack>()
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
     private var statusMessage by mutableStateOf("Tap Scan device to find your music.")
 
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            currentTitle = mediaItem?.mediaMetadata?.title?.toString() ?: "Nothing playing"
+        }
+    }
+
     private val audioPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                loadSongs()
-            } else {
-                statusMessage = "Audio permission is needed to show songs on your device."
-            }
+            if (granted) loadSongs()
+            else statusMessage = "Audio permission is needed to show songs on your device."
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        player = ExoPlayer.Builder(this).build()
+        connectPlaybackService()
         setContent {
             MaterialTheme {
                 MitraMusicHome(
@@ -87,13 +100,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun connectPlaybackService() {
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val future = MediaController.Builder(this, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            try {
+                controller = future.get().also { it.addListener(playerListener) }
+                statusMessage = "Player ready. Scan your device to load songs."
+            } catch (_: Exception) {
+                statusMessage = "Could not connect to the music player. Please reopen the app."
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
     private fun scanDeviceAudio() {
         val permission = if (Build.VERSION.SDK_INT >= 33) {
             Manifest.permission.READ_MEDIA_AUDIO
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
-
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
             loadSongs()
         } else {
@@ -117,74 +143,78 @@ class MainActivity : ComponentActivity() {
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown title"
                     val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() }
                         ?: "Unknown artist"
-                    val songUri = ContentUris.withAppendedId(collection, id)
-                    songs.add(AudioTrack(title, artist, songUri))
+                    songs.add(AudioTrack(title, artist, ContentUris.withAppendedId(collection, id)))
                 }
             }
             statusMessage = if (songs.isEmpty()) {
                 "No music found. Add audio files to your phone and scan again."
-            } else {
-                "${songs.size} songs found on this device."
-            }
+            } else "${songs.size} songs found on this device."
         } catch (_: SecurityException) {
             statusMessage = "Permission issue. Please allow music and audio access."
         }
     }
 
     private fun playSong(index: Int) {
+        val musicPlayer = controller ?: run {
+            statusMessage = "Music player is still starting. Try again in a moment."
+            return
+        }
         if (index !in songs.indices) return
-        val mediaItems = songs.map { MediaItem.fromUri(it.uri) }
-        player.setMediaItems(mediaItems, index, 0L)
-        player.prepare()
-        player.play()
-        currentTitle = songs[index].title
-        isPlaying = true
+        val mediaItems = songs.map { song ->
+            MediaItem.Builder()
+                .setUri(song.uri)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(song.title)
+                        .setArtist(song.artist)
+                        .build()
+                )
+                .build()
+        }
+        musicPlayer.setMediaItems(mediaItems, index, 0L)
+        musicPlayer.prepare()
+        musicPlayer.play()
     }
 
     private fun togglePlayback() {
-        if (player.mediaItemCount == 0) {
+        val musicPlayer = controller ?: return
+        if (musicPlayer.mediaItemCount == 0) {
             if (songs.isNotEmpty()) playSong(0)
-            return
-        }
-        if (player.isPlaying) {
-            player.pause()
-            isPlaying = false
+        } else if (musicPlayer.isPlaying) {
+            musicPlayer.pause()
         } else {
-            player.play()
-            isPlaying = true
+            musicPlayer.play()
         }
     }
 
     private fun skipNext() {
-        if (player.mediaItemCount > 0 && player.hasNextMediaItem()) {
-            player.seekToNextMediaItem()
-            currentTitle = songs.getOrNull(player.currentMediaItemIndex)?.title ?: currentTitle
-            player.play()
-            isPlaying = true
+        val musicPlayer = controller ?: return
+        if (musicPlayer.mediaItemCount > 0 && musicPlayer.hasNextMediaItem()) {
+            musicPlayer.seekToNextMediaItem()
+            musicPlayer.play()
         }
     }
 
     private fun skipPrevious() {
-        if (player.mediaItemCount > 0) {
-            if (player.currentPosition > 3000L) {
-                player.seekTo(0L)
-            } else if (player.hasPreviousMediaItem()) {
-                player.seekToPreviousMediaItem()
-                currentTitle = songs.getOrNull(player.currentMediaItemIndex)?.title ?: currentTitle
-            }
-            player.play()
-            isPlaying = true
+        val musicPlayer = controller ?: return
+        if (musicPlayer.mediaItemCount > 0) {
+            if (musicPlayer.currentPosition > 3000L) musicPlayer.seekTo(0L)
+            else if (musicPlayer.hasPreviousMediaItem()) musicPlayer.seekToPreviousMediaItem()
+            musicPlayer.play()
         }
     }
 
     override fun onDestroy() {
-        player.release()
+        controller?.removeListener(playerListener)
+        controller?.release()
+        controller = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         super.onDestroy()
     }
 }
@@ -203,35 +233,17 @@ private fun MitraMusicHome(
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = Background) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 24.dp)
+            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
-            Text(
-                text = "MITRA MUSIC",
-                color = Gold,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 3.sp
-            )
+            Text("MITRA MUSIC", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
             Spacer(modifier = Modifier.height(22.dp))
-            Text(
-                text = "Your music.\nYour world.",
-                color = Color.White,
-                fontSize = 32.sp,
-                lineHeight = 38.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Your music.\nYour world.", color = Color.White, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             Text("Offline music from your phone", color = Muted, fontSize = 13.sp)
             Spacer(modifier = Modifier.height(22.dp))
-
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Card, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onScan)
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(16.dp))
+                    .clickable(onClick = onScan).padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -241,21 +253,16 @@ private fun MitraMusicHome(
                 }
                 Text("↻", color = Gold, fontSize = 26.sp)
             }
-
             Spacer(modifier = Modifier.height(12.dp))
             Text(statusMessage, color = Muted, fontSize = 12.sp)
             Spacer(modifier = Modifier.height(12.dp))
             Text("ALL SONGS  •  ${songs.size}", color = Gold, fontSize = 12.sp, letterSpacing = 1.sp)
             Spacer(modifier = Modifier.height(8.dp))
-
             LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 itemsIndexed(songs) { index, song ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Card, RoundedCornerShape(14.dp))
-                            .clickable { onPlaySong(index) }
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(14.dp))
+                            .clickable { onPlaySong(index) }.padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("♫", color = Gold, fontSize = 22.sp)
@@ -267,12 +274,8 @@ private fun MitraMusicHome(
                     }
                 }
             }
-
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF202020), RoundedCornerShape(18.dp))
-                    .padding(14.dp)
+                modifier = Modifier.fillMaxWidth().background(Color(0xFF202020), RoundedCornerShape(18.dp)).padding(14.dp)
             ) {
                 Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.5.sp)
                 Text(currentTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
