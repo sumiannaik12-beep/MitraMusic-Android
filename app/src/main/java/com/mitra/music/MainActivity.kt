@@ -53,7 +53,12 @@ private val Gold = Color(0xFFE5B95C)
 private val Card = Color(0xFF171717)
 private val Muted = Color(0xFF9A9A9A)
 
-private data class AudioTrack(val title: String, val artist: String, val uri: Uri)
+private fun formatDuration(durationMs: Long): String {
+    val totalSeconds = durationMs.coerceAtLeast(0L) / 1000L
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+private data class AudioTrack(val title: String, val artist: String, val durationMs: Long, val uri: Uri)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
@@ -63,6 +68,8 @@ class MainActivity : ComponentActivity() {
     private val playlistNames = mutableStateListOf<String>()
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
+    private var shuffleEnabled by mutableStateOf(false)
+    private var repeatEnabled by mutableStateOf(false)
     private var statusMessage by mutableStateOf("Tap Scan device to find your music.")
     private var searchQuery by mutableStateOf("")
     private var selectedLibrary by mutableStateOf("All Songs")
@@ -73,6 +80,8 @@ class MainActivity : ComponentActivity() {
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { shuffleEnabled = shuffleModeEnabled }
+        override fun onRepeatModeChanged(repeatMode: Int) { repeatEnabled = repeatMode != Player.REPEAT_MODE_OFF }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             currentTitle = mediaItem?.mediaMetadata?.title?.toString() ?: "Nothing playing"
         }
@@ -99,6 +108,8 @@ class MainActivity : ComponentActivity() {
                     searchQuery = searchQuery,
                     currentTitle = currentTitle,
                     isPlaying = isPlaying,
+                    shuffleEnabled = shuffleEnabled,
+                    repeatEnabled = repeatEnabled,
                     statusMessage = statusMessage,
                     showCreatePlaylist = showCreatePlaylist,
                     newPlaylistName = newPlaylistName,
@@ -112,6 +123,8 @@ class MainActivity : ComponentActivity() {
                     onPlaySong = { index -> playSong(index) },
                     onToggleFavourite = { song -> toggleFavourite(song) },
                     onTogglePlayback = { togglePlayback() },
+                    onToggleShuffle = { toggleShuffle() },
+                    onToggleRepeat = { toggleRepeat() },
                     onNext = { skipNext() },
                     onPrevious = { skipPrevious() }
                 )
@@ -145,7 +158,7 @@ class MainActivity : ComponentActivity() {
     private fun loadSongs() {
         songs.clear()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION)
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         try {
@@ -153,11 +166,12 @@ class MainActivity : ComponentActivity() {
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown title"
                     val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() } ?: "Unknown artist"
-                    songs.add(AudioTrack(title, artist, ContentUris.withAppendedId(collection, id)))
+                    songs.add(AudioTrack(title, artist, cursor.getLong(durationColumn), ContentUris.withAppendedId(collection, id)))
                 }
             }
             statusMessage = if (songs.isEmpty()) "No music found. Add audio files to your phone and scan again."
@@ -181,6 +195,18 @@ class MainActivity : ComponentActivity() {
         musicPlayer.setMediaItems(items, index, 0L)
         musicPlayer.prepare()
         musicPlayer.play()
+    }
+
+    private fun toggleShuffle() {
+        val p = controller ?: return
+        p.shuffleModeEnabled = !p.shuffleModeEnabled
+        shuffleEnabled = p.shuffleModeEnabled
+    }
+
+    private fun toggleRepeat() {
+        val p = controller ?: return
+        p.repeatMode = if (p.repeatMode == Player.REPEAT_MODE_OFF) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        repeatEnabled = p.repeatMode != Player.REPEAT_MODE_OFF
     }
 
     private fun togglePlayback() {
@@ -240,6 +266,8 @@ class MainActivity : ComponentActivity() {
         searchQuery: String,
         currentTitle: String,
         isPlaying: Boolean,
+        shuffleEnabled: Boolean,
+        repeatEnabled: Boolean,
         statusMessage: String,
         showCreatePlaylist: Boolean,
         newPlaylistName: String,
@@ -253,6 +281,8 @@ class MainActivity : ComponentActivity() {
         onPlaySong: (Int) -> Unit,
         onToggleFavourite: (AudioTrack) -> Unit,
         onTogglePlayback: () -> Unit,
+        onToggleShuffle: () -> Unit,
+        onToggleRepeat: () -> Unit,
         onNext: () -> Unit,
         onPrevious: () -> Unit
     ) {
@@ -304,7 +334,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Column(modifier = Modifier.weight(1f).clickable { onPlaySong(originalIndex) }) {
                                 Text(song.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                Text(song.artist, color = Muted, fontSize = 11.sp, maxLines = 1)
+                                Text("${song.artist}  •  ${formatDuration(song.durationMs)}", color = Muted, fontSize = 11.sp, maxLines = 1)
                             }
                             Text(if (isFavourite) "★" else "☆", color = Gold, fontSize = 21.sp,
                                 modifier = Modifier.clickable { onToggleFavourite(song) }.padding(horizontal = 7.dp))
@@ -317,10 +347,12 @@ class MainActivity : ComponentActivity() {
                     Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.4.sp)
                     Text(currentTitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Spacer(Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (shuffleEnabled) "🔀" else "Shuffle", color = if (shuffleEnabled) Gold else Muted, fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(6.dp))
                         Text("|◀", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(horizontal = 22.dp))
                         Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 27.sp, modifier = Modifier.clickable(onClick = onTogglePlayback).padding(horizontal = 22.dp))
-                        Text("▶|", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onNext).padding(horizontal = 22.dp))
+                        Text("▶|", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onNext).padding(horizontal = 12.dp))
+                        Text(if (repeatEnabled) "Repeat: All" else "Repeat: Off", color = if (repeatEnabled) Gold else Muted, fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleRepeat).padding(6.dp))
                     }
                 }
             }
