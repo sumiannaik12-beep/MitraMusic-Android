@@ -311,8 +311,17 @@ class MainActivity : ComponentActivity() {
     ) {
         var showNowPlaying by remember { mutableStateOf(false) }
         var showQueue by remember { mutableStateOf(false) }
+        var showSleepTimer by remember { mutableStateOf(false) }
+        var sleepTimerMinutes by remember { mutableStateOf(0) }
         var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
         var liveDuration by remember(currentTitle) { mutableLongStateOf(currentDuration) }
+        LaunchedEffect(sleepTimerMinutes) {
+            if (sleepTimerMinutes > 0) {
+                delay(sleepTimerMinutes * 60_000L)
+                controller?.pause()
+                sleepTimerMinutes = 0
+            }
+        }
         LaunchedEffect(isPlaying, currentTitle) {
             while (true) {
                 livePosition = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
@@ -417,6 +426,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("☷ Queue", color = Gold, fontSize = 10.sp, modifier = Modifier.clickable { showQueue = true }.padding(vertical = 5.dp))
+                        Text(if (sleepTimerMinutes > 0) "Sleep: ${sleepTimerMinutes}m" else "Sleep Timer", color = if (sleepTimerMinutes > 0) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable { showSleepTimer = true }.padding(vertical = 5.dp))
                         Text(if (shuffleEnabled) "🔀 Shuffle On" else "Shuffle Off", color = if (shuffleEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(vertical = 5.dp))
                         Text(if (repeatEnabled) "Repeat: All" else "Repeat: Off", color = if (repeatEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleRepeat).padding(vertical = 5.dp))
                     }
@@ -465,6 +475,30 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(12.dp))
                 }
             }
+        }
+        if (showSleepTimer) {
+            AlertDialog(
+                onDismissRequest = { showSleepTimer = false },
+                title = { Text("Sleep Timer") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Pause music automatically after:", color = Muted)
+                        listOf(5, 10, 15, 30, 60).forEach { minutes ->
+                            Text("$minutes minutes", color = Gold, modifier = Modifier.fillMaxWidth().clickable {
+                                sleepTimerMinutes = minutes
+                                showSleepTimer = false
+                            }.padding(vertical = 8.dp))
+                        }
+                        if (sleepTimerMinutes > 0) {
+                            Text("Cancel active timer", color = Color.White, modifier = Modifier.fillMaxWidth().clickable {
+                                sleepTimerMinutes = 0
+                                showSleepTimer = false
+                            }.padding(vertical = 8.dp))
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSleepTimer = false }) { Text("Close") } }
+            )
         }
         if (showQueue) {
             Dialog(onDismissRequest = { showQueue = false }) {
