@@ -111,13 +111,13 @@ class MainActivity : ComponentActivity() {
                     onScan = { scanDeviceAudio() },
                     onPlaySong = { index -> playSong(index) },
                     onToggleFavourite = { song -> toggleFavourite(song) },
-                    onAddToPlaylist = { song -> addToSelectedPlaylist(song) },
                     onTogglePlayback = { togglePlayback() },
                     onNext = { skipNext() },
                     onPrevious = { skipPrevious() }
                 )
             }
         }
+        scanDeviceAudio()
     }
 
     private fun connectPlaybackService() {
@@ -220,15 +220,6 @@ class MainActivity : ComponentActivity() {
         showCreatePlaylist = false
     }
 
-    private fun addToSelectedPlaylist(song: AudioTrack) {
-        if (!playlistNames.contains(selectedLibrary)) return
-        val key = "playlist_$selectedLibrary"
-        val items = (preferences.getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
-        items.add(song.uri.toString())
-        preferences.edit().putStringSet(key, items).apply()
-        statusMessage = "Added to $selectedLibrary."
-    }
-
     private fun playlistUris(name: String): Set<String> =
         preferences.getStringSet("playlist_$name", emptySet()) ?: emptySet()
 
@@ -261,7 +252,6 @@ class MainActivity : ComponentActivity() {
         onScan: () -> Unit,
         onPlaySong: (Int) -> Unit,
         onToggleFavourite: (AudioTrack) -> Unit,
-        onAddToPlaylist: (AudioTrack) -> Unit,
         onTogglePlayback: () -> Unit,
         onNext: () -> Unit,
         onPrevious: () -> Unit
@@ -300,18 +290,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(14.dp)).clickable(onClick = onScan).padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("SCAN DEVICE", color = Gold, fontSize = 11.sp, letterSpacing = 1.3.sp)
-                        Text("Find music on this phone", color = Color.White, fontSize = 13.sp)
-                    }
-                    Text("↻", color = Gold, fontSize = 24.sp)
-                }
-                Spacer(Modifier.height(8.dp))
                 Text(statusMessage, color = Muted, fontSize = 11.sp)
                 Spacer(Modifier.height(8.dp))
                 Text("${selectedLibrary.uppercase()}  •  ${visibleSongs.size}", color = Gold, fontSize = 11.sp, letterSpacing = 1.sp)
@@ -330,10 +308,6 @@ class MainActivity : ComponentActivity() {
                             }
                             Text(if (isFavourite) "★" else "☆", color = Gold, fontSize = 21.sp,
                                 modifier = Modifier.clickable { onToggleFavourite(song) }.padding(horizontal = 7.dp))
-                            if (playlistNames.contains(selectedLibrary)) {
-                                Text("＋", color = Gold, fontSize = 21.sp,
-                                    modifier = Modifier.clickable { onAddToPlaylist(song) }.padding(start = 7.dp))
-                            }
                             Text("▶", color = Gold, fontSize = 14.sp,
                                 modifier = Modifier.clickable { onPlaySong(originalIndex) }.padding(start = 10.dp))
                         }
