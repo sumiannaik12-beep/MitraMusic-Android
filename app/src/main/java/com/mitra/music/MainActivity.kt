@@ -211,7 +211,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         controller?.removeListener(playerListener)
-        controller?.release()
         controller = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
