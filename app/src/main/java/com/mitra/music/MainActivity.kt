@@ -11,7 +11,13 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,7 +69,7 @@ private fun formatDuration(durationMs: Long): String {
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
 
-private data class AudioTrack(val title: String, val artist: String, val durationMs: Long, val uri: Uri)
+private data class AudioTrack(val title: String, val artist: String, val durationMs: Long, val uri: Uri, val coverUri: Uri?)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
@@ -168,7 +174,7 @@ class MainActivity : ComponentActivity() {
     private fun loadSongs() {
         songs.clear()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION)
+        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.ALBUM_ID)
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
         try {
@@ -177,11 +183,14 @@ class MainActivity : ComponentActivity() {
                 val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val title = cursor.getString(titleColumn) ?: "Unknown title"
                     val artist = cursor.getString(artistColumn)?.takeIf { it.isNotBlank() } ?: "Unknown artist"
-                    songs.add(AudioTrack(title, artist, cursor.getLong(durationColumn), ContentUris.withAppendedId(collection, id)))
+                    val albumId = cursor.getLong(albumColumn)
+                    val coverUri = if (albumId > 0L) Uri.parse("content://media/external/audio/albumart/$albumId") else null
+                    songs.add(AudioTrack(title, artist, cursor.getLong(durationColumn), ContentUris.withAppendedId(collection, id), coverUri))
                 }
             }
             statusMessage = if (songs.isEmpty()) "No music found. Add audio files to your phone and scan again."
@@ -199,7 +208,7 @@ class MainActivity : ComponentActivity() {
         if (index !in songs.indices) return
         val items = songs.map { song ->
             MediaItem.Builder().setUri(song.uri).setMediaMetadata(
-                MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).build()
+                MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setArtworkUri(song.coverUri).build()
             ).build()
         }
         musicPlayer.setMediaItems(items, index, 0L)
@@ -354,6 +363,13 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(13.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            AsyncImage(
+                                model = song.coverUri,
+                                contentDescription = "${song.title} album art",
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF292929)),
+                                contentScale = ContentScale.Crop
+                            )
+                            Spacer(Modifier.size(11.dp))
                             Column(modifier = Modifier.weight(1f).clickable { onPlaySong(originalIndex) }) {
                                 Text(song.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text("${song.artist}  •  ${formatDuration(song.durationMs)}", color = Muted, fontSize = 11.sp, maxLines = 1)
