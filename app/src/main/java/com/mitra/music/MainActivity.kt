@@ -326,6 +326,7 @@ class MainActivity : ComponentActivity() {
             }
             matchesSearch && matchesLibrary
         }
+        val currentTrack = songs.firstOrNull { it.title == currentTitle }
         Surface(modifier = Modifier.fillMaxSize(), color = Background) {
             Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 20.dp)) {
                 Text("MITRA MUSIC", color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
@@ -381,9 +382,25 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF202020), RoundedCornerShape(17.dp)).padding(13.dp)) {
-                    Text("NOW PLAYING", color = Gold, fontSize = 10.sp, letterSpacing = 1.4.sp)
-                    Text(currentTitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF191919), RoundedCornerShape(20.dp)).padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(
+                            model = currentTrack?.coverUri,
+                            contentDescription = "Now playing album art",
+                            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF303030)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("NOW PLAYING", color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(currentTitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(currentTrack?.artist ?: "Mitra Music", color = Muted, fontSize = 11.sp, maxLines = 1)
+                        }
+                        Text("|◀", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(8.dp))
+                        Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 25.sp, modifier = Modifier.clickable(onClick = onTogglePlayback).padding(8.dp))
+                        Text("▶|", color = Color.White, fontSize = 18.sp, modifier = Modifier.clickable(onClick = onNext).padding(6.dp))
+                    }
                     Slider(
                         value = if (liveDuration > 0L) livePosition.coerceIn(0L, liveDuration).toFloat() else 0f,
                         onValueChange = { onSeek(it.toLong()) },
@@ -395,13 +412,9 @@ class MainActivity : ComponentActivity() {
                         Text(formatDuration(livePosition), color = Muted, fontSize = 10.sp)
                         Text(formatDuration(liveDuration), color = Muted, fontSize = 10.sp)
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (shuffleEnabled) "🔀" else "Shuffle", color = if (shuffleEnabled) Gold else Muted, fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(6.dp))
-                        Text("|◀", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(horizontal = 22.dp))
-                        Text(if (isPlaying) "Ⅱ" else "▶", color = Gold, fontSize = 27.sp, modifier = Modifier.clickable(onClick = onTogglePlayback).padding(horizontal = 22.dp))
-                        Text("▶|", color = Color.White, fontSize = 21.sp, modifier = Modifier.clickable(onClick = onNext).padding(horizontal = 12.dp))
-                        Text(if (repeatEnabled) "Repeat: All" else "Repeat: Off", color = if (repeatEnabled) Gold else Muted, fontSize = 11.sp, modifier = Modifier.clickable(onClick = onToggleRepeat).padding(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (shuffleEnabled) "🔀 Shuffle On" else "Shuffle Off", color = if (shuffleEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleShuffle).padding(vertical = 5.dp))
+                        Text(if (repeatEnabled) "Repeat: All" else "Repeat: Off", color = if (repeatEnabled) Gold else Muted, fontSize = 10.sp, modifier = Modifier.clickable(onClick = onToggleRepeat).padding(vertical = 5.dp))
                     }
                 }
             }
