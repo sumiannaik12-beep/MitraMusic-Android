@@ -297,7 +297,13 @@ class MainActivity : ComponentActivity() {
         onNext: () -> Unit,
         onPrevious: () -> Unit
     ) {
-        LaunchedEffect(isPlaying, currentTitle) {\n            while (true) {\n                currentPosition = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L\n                currentDuration = controller?.duration?.takeIf { it > 0L } ?: 0L\n                delay(500)\n            }\n        }\n        val visibleSongs = songs.withIndex().filter { (_, song) ->
+        LaunchedEffect(isPlaying, currentTitle) {
+            while (true) {
+                currentPosition = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                currentDuration = controller?.duration?.takeIf { it > 0L } ?: 0L
+                delay(500)
+            }
+        }\n        val visibleSongs = songs.withIndex().filter { (_, song) ->
             val matchesSearch = song.title.contains(searchQuery, true) || song.artist.contains(searchQuery, true)
             val matchesLibrary = when (selectedLibrary) {
                 "Favourites" -> favourites.contains(song.uri.toString())
