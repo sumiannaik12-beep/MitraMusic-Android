@@ -30,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Slider
+import kotlinx.coroutines.delay
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -68,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private val playlistNames = mutableStateListOf<String>()
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
+    private var currentPosition by mutableStateOf(0L)
+    private var currentDuration by mutableStateOf(0L)
     private var shuffleEnabled by mutableStateOf(false)
     private var repeatEnabled by mutableStateOf(false)
     private var statusMessage by mutableStateOf("Tap Scan device to find your music.")
@@ -108,6 +113,8 @@ class MainActivity : ComponentActivity() {
                     searchQuery = searchQuery,
                     currentTitle = currentTitle,
                     isPlaying = isPlaying,
+                    currentPosition = currentPosition,
+                    currentDuration = currentDuration,
                     shuffleEnabled = shuffleEnabled,
                     repeatEnabled = repeatEnabled,
                     statusMessage = statusMessage,
@@ -123,6 +130,7 @@ class MainActivity : ComponentActivity() {
                     onPlaySong = { index -> playSong(index) },
                     onToggleFavourite = { song -> toggleFavourite(song) },
                     onTogglePlayback = { togglePlayback() },
+                    onSeek = { position -> controller?.seekTo(position) },
                     onToggleShuffle = { toggleShuffle() },
                     onToggleRepeat = { toggleRepeat() },
                     onNext = { skipNext() },
@@ -266,6 +274,8 @@ class MainActivity : ComponentActivity() {
         searchQuery: String,
         currentTitle: String,
         isPlaying: Boolean,
+        currentPosition: Long,
+        currentDuration: Long,
         shuffleEnabled: Boolean,
         repeatEnabled: Boolean,
         statusMessage: String,
@@ -281,12 +291,13 @@ class MainActivity : ComponentActivity() {
         onPlaySong: (Int) -> Unit,
         onToggleFavourite: (AudioTrack) -> Unit,
         onTogglePlayback: () -> Unit,
+        onSeek: (Long) -> Unit,
         onToggleShuffle: () -> Unit,
         onToggleRepeat: () -> Unit,
         onNext: () -> Unit,
         onPrevious: () -> Unit
     ) {
-        val visibleSongs = songs.withIndex().filter { (_, song) ->
+        LaunchedEffect(isPlaying, currentTitle) {\n            while (true) {\n                currentPosition = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L\n                currentDuration = controller?.duration?.takeIf { it > 0L } ?: 0L\n                delay(500)\n            }\n        }\n        val visibleSongs = songs.withIndex().filter { (_, song) ->
             val matchesSearch = song.title.contains(searchQuery, true) || song.artist.contains(searchQuery, true)
             val matchesLibrary = when (selectedLibrary) {
                 "Favourites" -> favourites.contains(song.uri.toString())
