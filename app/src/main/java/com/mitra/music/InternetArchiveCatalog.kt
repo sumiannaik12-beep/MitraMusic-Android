@@ -47,28 +47,38 @@ internal object InternetArchiveCatalog {
         else -> "License not verified"
     }
 
+    suspend fun browse(): List<OnlineTrack> = withContext(Dispatchers.IO) {
+        val query = "mediatype:audio"
+        loadTracks(query, 60)
+    }
+
     suspend fun search(term: String): List<OnlineTrack> = withContext(Dispatchers.IO) {
         val safeTerm = term.trim().take(80)
-        // Search broadly by audio title/creator first. License URL wildcards are
-        // inconsistent in the Archive search index, so verify the exact license
-        // against each item's metadata below before showing any result.
         val escapedTerm = safeTerm.map { ch ->
             if (ch.isLetterOrDigit() || ch.isWhitespace()) ch else ' '
         }.joinToString("").replace(Regex("\\s+"), " ").trim()
+        if (escapedTerm.isBlank()) return@withContext emptyList()
+        // Unicode is kept intact, so searches work with Hindi, Odia, Tamil,
+        // Telugu, Bengali, Punjabi, English and other scripts/languages.
         val query = "mediatype:audio AND (title:\"$escapedTerm\" OR creator:\"$escapedTerm\")"
+        loadTracks(query, 60)
+    }
+
+    private fun loadTracks(query: String, rows: Int): List<OnlineTrack> {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQuery" +
-            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&rows=50&page=1&output=json"
+            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl" +
+            "&sort%5B%5D=downloads+desc&rows=$rows&page=1&output=json"
         val docs = JSONObject(request(searchUrl))
-            .optJSONObject("response")?.optJSONArray("docs") ?: return@withContext emptyList()
+            .optJSONObject("response")?.optJSONArray("docs") ?: return emptyList()
         val tracks = mutableListOf<OnlineTrack>()
+        val seen = mutableSetOf<String>()
         for (index in 0 until docs.length()) {
             val doc = docs.optJSONObject(index) ?: continue
             val identifier = doc.optString("identifier")
+            if (identifier.isBlank() || !seen.add(identifier)) continue
             val title = doc.optString("title").ifBlank { "Untitled audio" }
             val creator = doc.optString("creator").ifBlank { "Unknown creator" }
-            val searchLicense = doc.optString("licenseurl")
-            if (identifier.isBlank() || !isAllowedLicense(searchLicense)) continue
             try {
                 val metadata = JSONObject(request("https://archive.org/metadata/${Uri.encode(identifier)}"))
                 val metadataLicense = metadata.optJSONObject("metadata")?.optString("licenseurl").orEmpty()
@@ -107,7 +117,7 @@ internal object InternetArchiveCatalog {
             } catch (_: Exception) {
                 // Skip incomplete items rather than offering an unverified stream.
             }
-            if (tracks.size >= 10) break
+            if (tracks.size >= 15) break
         }
         tracks
     }
