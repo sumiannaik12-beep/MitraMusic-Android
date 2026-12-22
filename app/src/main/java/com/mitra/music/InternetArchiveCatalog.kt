@@ -52,9 +52,9 @@ internal object InternetArchiveCatalog {
         // Search broadly by audio title/creator first. License URL wildcards are
         // inconsistent in the Archive search index, so verify the exact license
         // against each item's metadata below before showing any result.
-        val escapedTerm = safeTerm.replace(Regex("""[+\\-&|!(){}\\[\\]^\\"~*?:\\\\/]"""), " ")
-            .replace(Regex("""\\s+"""), " ")
-            .trim()
+        val escapedTerm = safeTerm.map { ch ->
+            if (ch.isLetterOrDigit() || ch.isWhitespace()) ch else ' '
+        }.joinToString("").replace(Regex("\\s+"), " ").trim()
         val query = "mediatype:audio AND (title:\"$escapedTerm\" OR creator:\"$escapedTerm\")"
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQuery" +
