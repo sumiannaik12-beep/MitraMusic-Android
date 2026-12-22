@@ -49,7 +49,7 @@ internal object InternetArchiveCatalog {
 
     suspend fun browse(): List<OnlineTrack> = withContext(Dispatchers.IO) {
         val query = "mediatype:audio"
-        loadTracks(query, 60)
+        loadTracks(query, 12)
     }
 
     suspend fun search(term: String): List<OnlineTrack> = withContext(Dispatchers.IO) {
@@ -61,64 +61,62 @@ internal object InternetArchiveCatalog {
         // Unicode is kept intact, so searches work with Hindi, Odia, Tamil,
         // Telugu, Bengali, Punjabi, English and other scripts/languages.
         val query = "mediatype:audio AND (title:\"$escapedTerm\" OR creator:\"$escapedTerm\")"
-        loadTracks(query, 60)
+        loadTracks(query, 12)
     }
 
-    private fun loadTracks(query: String, rows: Int): List<OnlineTrack> {
+
+    private suspend fun loadTracks(query: String, rows: Int): List<OnlineTrack> {
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQuery" +
             "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl" +
             "&sort%5B%5D=downloads+desc&rows=$rows&page=1&output=json"
         val docs = JSONObject(request(searchUrl))
             .optJSONObject("response")?.optJSONArray("docs") ?: return emptyList()
-        val tracks = mutableListOf<OnlineTrack>()
-        val seen = mutableSetOf<String>()
-        for (index in 0 until docs.length()) {
-            val doc = docs.optJSONObject(index) ?: continue
-            val identifier = doc.optString("identifier")
-            if (identifier.isBlank() || !seen.add(identifier)) continue
-            val title = doc.optString("title").ifBlank { "Untitled audio" }
-            val creator = doc.optString("creator").ifBlank { "Unknown creator" }
-            try {
-                val metadata = JSONObject(request("https://archive.org/metadata/${Uri.encode(identifier)}"))
-                val metadataLicense = metadata.optJSONObject("metadata")?.optString("licenseurl").orEmpty()
-                if (!isAllowedLicense(metadataLicense)) continue
-                val files = metadata.optJSONArray("files") ?: continue
-                var chosenName: String? = null
-                var chosenScore = -1
-                for (fileIndex in 0 until files.length()) {
-                    val file = files.optJSONObject(fileIndex) ?: continue
-                    val name = file.optString("name")
-                    val format = file.optString("format")
-                    val size = file.optString("size").toLongOrNull() ?: 0L
-                    val privateFile = file.optString("private") == "true"
-                    if (privateFile || !name.endsWith(".mp3", true) || size <= 0L || size > 150_000_000L) continue
-                    val score = when {
-                        format.contains("VBR MP3", true) -> 3
-                        format.contains("MP3", true) -> 2
-                        else -> 1
-                    }
-                    if (score > chosenScore) {
-                        chosenName = name
-                        chosenScore = score
+
+        // Verify a small batch concurrently instead of waiting on each item serially.
+        return kotlinx.coroutines.coroutineScope {
+            (0 until docs.length().coerceAtMost(rows)).map { index ->
+                kotlinx.coroutines.async(Dispatchers.IO) {
+                    val doc = docs.optJSONObject(index) ?: return@async null
+                    val identifier = doc.optString("identifier")
+                    if (identifier.isBlank()) return@async null
+                    try {
+                        val metadata = JSONObject(request("https://archive.org/metadata/${Uri.encode(identifier)}"))
+                        val metadataLicense = metadata.optJSONObject("metadata")?.optString("licenseurl").orEmpty()
+                        if (!isAllowedLicense(metadataLicense)) return@async null
+                        val files = metadata.optJSONArray("files") ?: return@async null
+                        var chosenName: String? = null
+                        var chosenScore = -1
+                        for (fileIndex in 0 until files.length()) {
+                            val file = files.optJSONObject(fileIndex) ?: continue
+                            val name = file.optString("name")
+                            val format = file.optString("format")
+                            val size = file.optString("size").toLongOrNull() ?: 0L
+                            val privateFile = file.optString("private") == "true"
+                            if (privateFile || !name.endsWith(".mp3", true) || size <= 0L || size > 150_000_000L) continue
+                            val score = when {
+                                format.contains("VBR MP3", true) -> 3
+                                format.contains("MP3", true) -> 2
+                                else -> 1
+                            }
+                            if (score > chosenScore) {
+                                chosenName = name
+                                chosenScore = score
+                            }
+                        }
+                        val fileName = chosenName ?: return@async null
+                        OnlineTrack(
+                            title = doc.optString("title").ifBlank { "Untitled audio" },
+                            artist = doc.optString("creator").ifBlank { "Unknown creator" },
+                            streamUrl = "https://archive.org/download/${Uri.encode(identifier)}/${Uri.encode(fileName)}",
+                            license = licenseLabel(metadataLicense),
+                            landingPage = "https://archive.org/details/${Uri.encode(identifier)}"
+                        )
+                    } catch (_: Exception) {
+                        null
                     }
                 }
-                val fileName = chosenName ?: continue
-                val streamUrl = "https://archive.org/download/${Uri.encode(identifier)}/${Uri.encode(fileName)}"
-                tracks.add(
-                    OnlineTrack(
-                        title = title,
-                        artist = creator,
-                        streamUrl = streamUrl,
-                        license = licenseLabel(metadataLicense),
-                        landingPage = "https://archive.org/details/${Uri.encode(identifier)}"
-                    )
-                )
-            } catch (_: Exception) {
-                // Skip incomplete items rather than offering an unverified stream.
-            }
-            if (tracks.size >= 15) break
+            }.mapNotNull { it.await() }.take(15)
         }
-        return tracks
     }
 }
