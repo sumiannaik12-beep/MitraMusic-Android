@@ -211,13 +211,20 @@ class MainActivity : ComponentActivity() {
             statusMessage = "Music player is still starting. Try again in a moment."
             return
         }
-        if (index !in songs.indices) return
-        val items = songs.map { song ->
+        val tappedSong = songs.getOrNull(index) ?: return
+        val playlistSongs = when (selectedLibrary) {
+            "Favourites" -> songs.filter { favourites.contains(it.uri.toString()) }
+            "All Songs" -> songs.toList()
+            else -> songs.filter { playlistUris(selectedLibrary).contains(it.uri.toString()) }
+        }
+        val startIndex = playlistSongs.indexOfFirst { it.uri == tappedSong.uri }
+        if (startIndex < 0) return
+        val items = playlistSongs.map { song ->
             MediaItem.Builder().setUri(song.uri).setMediaMetadata(
                 MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setArtworkUri(song.coverUri).build()
             ).build()
         }
-        musicPlayer.setMediaItems(items, index, 0L)
+        musicPlayer.setMediaItems(items, startIndex, 0L)
         musicPlayer.prepare()
         musicPlayer.play()
     }
