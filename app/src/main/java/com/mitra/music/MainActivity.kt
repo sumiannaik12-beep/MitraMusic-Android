@@ -96,14 +96,14 @@ class MainActivity : ComponentActivity() {
     private var onlineLoading by mutableStateOf(false)
     private var onlineMessage by mutableStateOf("Search music shared under free licenses.")
     private var streamingQuality by mutableStateOf(preferences.getString("streaming_quality", "Auto") ?: "Auto")
-    private var isOnlineMode by mutableStateOf(false)
+    private var isOnlineMode by mutableStateOf(true)
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
     private var currentPosition by mutableStateOf(0L)
     private var currentDuration by mutableStateOf(0L)
     private var shuffleEnabled by mutableStateOf(false)
     private var repeatEnabled by mutableStateOf(false)
-    private var statusMessage by mutableStateOf("Tap Scan device to find your music.")
+    private var statusMessage by mutableStateOf("Mitra Music is ready for online streaming.")
     private var searchQuery by mutableStateOf("")
     private var selectedLibrary by mutableStateOf("All Songs")
     private var showCreatePlaylist by mutableStateOf(false)
@@ -185,7 +185,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-        scanDeviceAudio()
+        loadOnlineMusic()
     }
 
     private fun searchOnlineMusic(query: String) {
@@ -475,8 +475,7 @@ class MainActivity : ComponentActivity() {
                 Text("Your music.\nYour world.", color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LibraryChip("On Device", !isOnlineMode) { onModeChange(false) }
-                    LibraryChip("Free Online", isOnlineMode) { onModeChange(true) }
+                    Text("ONLINE STREAMING", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { showQualityDialog = true }) { Text("Quality: $streamingQuality", color = Gold, fontSize = 11.sp) }
                 }
@@ -486,7 +485,7 @@ class MainActivity : ComponentActivity() {
                     onValueChange = onSearchChange,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text(if (isOnlineMode) "Search free-licensed music" else "Search songs or artists") }
+                    label = { Text("Search songs or artists") }
                 )
                 if (isOnlineMode) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
