@@ -1,0 +1,112 @@
+package com.mitra.music
+
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Uses Internet Archive's public search and metadata APIs. Only Creative Commons
+ * BY/BY-SA, CC0, and Public Domain Mark items are offered for playback.
+ */
+internal object InternetArchiveCatalog {
+    private fun request(url: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 15000
+            setRequestProperty("User-Agent", "MitraMusic/1.0 (Android)")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException("Catalog request failed: HTTP ${connection.responseCode}")
+            }
+            return connection.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun isAllowedLicense(value: String): Boolean {
+        val license = value.lowercase()
+        return license.contains("creativecommons.org/licenses/by/") ||
+            license.contains("creativecommons.org/licenses/by-sa/") ||
+            license.contains("creativecommons.org/publicdomain/zero/") ||
+            license.contains("creativecommons.org/publicdomain/mark/")
+    }
+
+    private fun licenseLabel(value: String): String = when {
+        value.contains("/licenses/by-sa/", true) -> "CC BY-SA"
+        value.contains("/licenses/by/", true) -> "CC BY"
+        value.contains("/publicdomain/zero/", true) -> "CC0"
+        value.contains("/publicdomain/mark/", true) -> "Public Domain"
+        else -> "License not verified"
+    }
+
+    suspend fun search(term: String): List<OnlineTrack> = withContext(Dispatchers.IO) {
+        val safeTerm = term.trim().take(80)
+        val query = "mediatype:audio AND (title:\"$safeTerm\" OR creator:\"$safeTerm\") AND " +
+            "(licenseurl:http*creativecommons.org/licenses/by/* OR " +
+            "licenseurl:http*creativecommons.org/licenses/by-sa/* OR " +
+            "licenseurl:http*creativecommons.org/publicdomain/zero/* OR " +
+            "licenseurl:http*creativecommons.org/publicdomain/mark/1.0*)"
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQuery" +
+            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&rows=12&page=1&output=json"
+        val docs = JSONObject(request(searchUrl))
+            .optJSONObject("response")?.optJSONArray("docs") ?: return@withContext emptyList()
+        val tracks = mutableListOf<OnlineTrack>()
+        for (index in 0 until docs.length()) {
+            val doc = docs.optJSONObject(index) ?: continue
+            val identifier = doc.optString("identifier")
+            val title = doc.optString("title").ifBlank { "Untitled audio" }
+            val creator = doc.optString("creator").ifBlank { "Unknown creator" }
+            val searchLicense = doc.optString("licenseurl")
+            if (identifier.isBlank() || !isAllowedLicense(searchLicense)) continue
+            try {
+                val metadata = JSONObject(request("https://archive.org/metadata/${Uri.encode(identifier)}"))
+                val metadataLicense = metadata.optJSONObject("metadata")?.optString("licenseurl").orEmpty()
+                if (!isAllowedLicense(metadataLicense)) continue
+                val files = metadata.optJSONArray("files") ?: continue
+                var chosenName: String? = null
+                var chosenScore = -1
+                for (fileIndex in 0 until files.length()) {
+                    val file = files.optJSONObject(fileIndex) ?: continue
+                    val name = file.optString("name")
+                    val format = file.optString("format")
+                    val size = file.optString("size").toLongOrNull() ?: 0L
+                    val privateFile = file.optString("private") == "true"
+                    if (privateFile || !name.endsWith(".mp3", true) || size <= 0L || size > 150_000_000L) continue
+                    val score = when {
+                        format.contains("VBR MP3", true) -> 3
+                        format.contains("MP3", true) -> 2
+                        else -> 1
+                    }
+                    if (score > chosenScore) {
+                        chosenName = name
+                        chosenScore = score
+                    }
+                }
+                val fileName = chosenName ?: continue
+                val streamUrl = "https://archive.org/download/${Uri.encode(identifier)}/${Uri.encode(fileName)}"
+                tracks.add(
+                    OnlineTrack(
+                        title = title,
+                        artist = creator,
+                        streamUrl = streamUrl,
+                        license = licenseLabel(metadataLicense),
+                        landingPage = "https://archive.org/details/${Uri.encode(identifier)}"
+                    )
+                )
+            } catch (_: Exception) {
+                // Skip incomplete items rather than offering an unverified stream.
+            }
+            if (tracks.size >= 10) break
+        }
+        tracks
+    }
+}

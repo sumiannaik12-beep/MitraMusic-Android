@@ -53,6 +53,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Slider
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -72,6 +77,13 @@ private fun formatDuration(durationMs: Long): String {
 }
 
 private data class AudioTrack(val title: String, val artist: String, val durationMs: Long, val uri: Uri, val coverUri: Uri?)
+private data class OnlineTrack(
+    val title: String,
+    val artist: String,
+    val streamUrl: String,
+    val license: String,
+    val landingPage: String
+)
 
 class MainActivity : ComponentActivity() {
     private var controller: MediaController? = null
@@ -79,6 +91,11 @@ class MainActivity : ComponentActivity() {
     private val songs = mutableStateListOf<AudioTrack>()
     private val favourites = mutableStateListOf<String>()
     private val playlistNames = mutableStateListOf<String>()
+    private val onlineResults = mutableStateListOf<OnlineTrack>()
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var onlineLoading by mutableStateOf(false)
+    private var onlineMessage by mutableStateOf("Search music shared under free licenses.")
+    private var isOnlineMode by mutableStateOf(false)
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
     private var currentPosition by mutableStateOf(0L)
@@ -132,7 +149,14 @@ class MainActivity : ComponentActivity() {
                     showCreatePlaylist = showCreatePlaylist,
                     newPlaylistName = newPlaylistName,
                     playlistRevision = playlistRevision,
+                    onlineResults = onlineResults,
+                    onlineLoading = onlineLoading,
+                    onlineMessage = onlineMessage,
+                    isOnlineMode = isOnlineMode,
                     onSearchChange = { searchQuery = it },
+                    onModeChange = { isOnlineMode = it },
+                    onOnlineSearch = { query -> searchOnlineMusic(query) },
+                    onPlayOnline = { track -> playOnlineTrack(track) },
                     onSelectLibrary = { selectedLibrary = it },
                     onCreatePlaylistClick = { newPlaylistName = ""; showCreatePlaylist = true },
                     onPlaylistNameChange = { newPlaylistName = it },
@@ -153,6 +177,44 @@ class MainActivity : ComponentActivity() {
             }
         }
         scanDeviceAudio()
+    }
+
+    private fun searchOnlineMusic(query: String) {
+        val term = query.trim()
+        if (term.length < 2) {
+            onlineMessage = "Type at least 2 letters to search."
+            return
+        }
+        activityScope.launch {
+            onlineLoading = true
+            onlineMessage = "Searching free-licensed music…"
+            onlineResults.clear()
+            try {
+                val found = InternetArchiveCatalog.search(term)
+                onlineResults.addAll(found)
+                onlineMessage = if (found.isEmpty()) "No playable tracks found. Try another title or artist."
+                    else "${found.size} playable tracks • Internet Archive • license checked."
+            } catch (_: Exception) {
+                onlineMessage = "Online search failed. Check your internet and try again."
+            } finally {
+                onlineLoading = false
+            }
+        }
+    }
+
+    private fun playOnlineTrack(track: OnlineTrack) {
+        val musicPlayer = controller ?: run {
+            onlineMessage = "Player is starting. Try again in a moment."
+            return
+        }
+        val item = MediaItem.Builder()
+            .setUri(track.streamUrl)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).build())
+            .build()
+        musicPlayer.setMediaItem(item)
+        musicPlayer.prepare()
+        musicPlayer.play()
+        statusMessage = "Streaming: ${track.title} • ${track.license}"
     }
 
     private fun connectPlaybackService() {
@@ -302,6 +364,7 @@ class MainActivity : ComponentActivity() {
         controller = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        activityScope.cancel()
         super.onDestroy()
     }
 
@@ -323,7 +386,14 @@ class MainActivity : ComponentActivity() {
         showCreatePlaylist: Boolean,
         newPlaylistName: String,
         playlistRevision: Int,
+        onlineResults: List<OnlineTrack>,
+        onlineLoading: Boolean,
+        onlineMessage: String,
+        isOnlineMode: Boolean,
         onSearchChange: (String) -> Unit,
+        onModeChange: (Boolean) -> Unit,
+        onOnlineSearch: (String) -> Unit,
+        onPlayOnline: (OnlineTrack) -> Unit,
         onSelectLibrary: (String) -> Unit,
         onCreatePlaylistClick: () -> Unit,
         onPlaylistNameChange: (String) -> Unit,
@@ -379,29 +449,61 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(14.dp))
                 Text("Your music.\nYour world.", color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryChip("On Device", !isOnlineMode) { onModeChange(false) }
+                    LibraryChip("Free Online", isOnlineMode) { onModeChange(true) }
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Search songs or artists") }
+                    label = { Text(if (isOnlineMode) "Search free-licensed music" else "Search songs or artists") }
                 )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LibraryChip("All Songs", selectedLibrary == "All Songs", onSelectLibrary)
-                    LibraryChip("Favourites", selectedLibrary == "Favourites", onSelectLibrary)
-                    LibraryChip("＋ Playlist", false) { onCreatePlaylistClick() }
-                }
-                if (playlistNames.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        playlistNames.forEach { name -> LibraryChip(name, selectedLibrary == name, onSelectLibrary) }
+                if (isOnlineMode) {
+                    TextButton(onClick = { onOnlineSearch(searchQuery) }, enabled = !onlineLoading) {
+                        Text(if (onlineLoading) "Searching…" else "Search online")
                     }
+                    Text(onlineMessage, color = Muted, fontSize = 11.sp)
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LibraryChip("All Songs", selectedLibrary == "All Songs", onSelectLibrary)
+                        LibraryChip("Favourites", selectedLibrary == "Favourites", onSelectLibrary)
+                        LibraryChip("＋ Playlist", false) { onCreatePlaylistClick() }
+                    }
+                    if (playlistNames.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            playlistNames.forEach { name -> LibraryChip(name, selectedLibrary == name, onSelectLibrary) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(statusMessage, color = Muted, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("${selectedLibrary.uppercase()}  •  ${visibleSongs.size}", color = Gold, fontSize = 11.sp, letterSpacing = 1.sp)
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(statusMessage, color = Muted, fontSize = 11.sp)
-                Spacer(Modifier.height(8.dp))
-                Text("${selectedLibrary.uppercase()}  •  ${visibleSongs.size}", color = Gold, fontSize = 11.sp, letterSpacing = 1.sp)
                 LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (isOnlineMode) {
+                        itemsIndexed(onlineResults) { _, track ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(Card, RoundedCornerShape(13.dp))
+                                    .clickable { onPlayOnline(track) }
+                                    .padding(horizontal = 12.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("♫", color = Gold, fontSize = 25.sp)
+                                Spacer(Modifier.size(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                    Text(track.artist, color = Muted, fontSize = 11.sp, maxLines = 1)
+                                    Text(track.license, color = Gold, fontSize = 9.sp, maxLines = 1)
+                                }
+                                Text("▶", color = Gold, fontSize = 15.sp)
+                            }
+                        }
+                    } else {
                     itemsIndexed(visibleSongs) { _, entry ->
                         val originalIndex = entry.index
                         val song = entry.value
@@ -429,6 +531,7 @@ class MainActivity : ComponentActivity() {
                             Text("▶", color = Gold, fontSize = 14.sp,
                                 modifier = Modifier.clickable { onPlaySong(originalIndex) }.padding(start = 10.dp))
                         }
+                    }
                     }
                 }
                 Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF191919), RoundedCornerShape(20.dp)).padding(12.dp)) {
