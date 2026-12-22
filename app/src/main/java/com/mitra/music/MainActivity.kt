@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
     private var selectedLibrary by mutableStateOf("All Songs")
     private var showCreatePlaylist by mutableStateOf(false)
     private var newPlaylistName by mutableStateOf("")
+    private var playlistRevision by mutableStateOf(0)
 
     private val preferences by lazy { getSharedPreferences("mitra_music_library", MODE_PRIVATE) }
 
@@ -129,6 +131,7 @@ class MainActivity : ComponentActivity() {
                     statusMessage = statusMessage,
                     showCreatePlaylist = showCreatePlaylist,
                     newPlaylistName = newPlaylistName,
+                    playlistRevision = playlistRevision,
                     onSearchChange = { searchQuery = it },
                     onSelectLibrary = { selectedLibrary = it },
                     onCreatePlaylistClick = { newPlaylistName = ""; showCreatePlaylist = true },
@@ -138,6 +141,8 @@ class MainActivity : ComponentActivity() {
                     onScan = { scanDeviceAudio() },
                     onPlaySong = { index -> playSong(index) },
                     onToggleFavourite = { song -> toggleFavourite(song) },
+                    onAddSongToPlaylist = { song, name -> addSongToPlaylist(song, name) },
+                    onRemoveSongFromPlaylist = { song, name -> removeSongFromPlaylist(song, name) },
                     onTogglePlayback = { togglePlayback() },
                     onSeek = { position -> controller?.seekTo(position) },
                     onToggleShuffle = { toggleShuffle() },
@@ -269,6 +274,22 @@ class MainActivity : ComponentActivity() {
     private fun playlistUris(name: String): Set<String> =
         preferences.getStringSet("playlist_$name", emptySet()) ?: emptySet()
 
+    private fun addSongToPlaylist(song: AudioTrack, name: String) {
+        val updated = playlistUris(name).toMutableSet()
+        updated.add(song.uri.toString())
+        preferences.edit().putStringSet("playlist_$name", updated).apply()
+        playlistRevision++
+        statusMessage = "\"" + song.title + "\" added to " + name + "."
+    }
+
+    private fun removeSongFromPlaylist(song: AudioTrack, name: String) {
+        val updated = playlistUris(name).toMutableSet()
+        updated.remove(song.uri.toString())
+        preferences.edit().putStringSet("playlist_$name", updated).apply()
+        playlistRevision++
+        statusMessage = "\"" + song.title + "\" removed from " + name + "."
+    }
+
     override fun onDestroy() {
         controller?.removeListener(playerListener)
         controller = null
@@ -293,6 +314,7 @@ class MainActivity : ComponentActivity() {
         statusMessage: String,
         showCreatePlaylist: Boolean,
         newPlaylistName: String,
+        playlistRevision: Int,
         onSearchChange: (String) -> Unit,
         onSelectLibrary: (String) -> Unit,
         onCreatePlaylistClick: () -> Unit,
@@ -302,6 +324,8 @@ class MainActivity : ComponentActivity() {
         onScan: () -> Unit,
         onPlaySong: (Int) -> Unit,
         onToggleFavourite: (AudioTrack) -> Unit,
+        onAddSongToPlaylist: (AudioTrack, String) -> Unit,
+        onRemoveSongFromPlaylist: (AudioTrack, String) -> Unit,
         onTogglePlayback: () -> Unit,
         onSeek: (Long) -> Unit,
         onToggleShuffle: () -> Unit,
@@ -312,6 +336,7 @@ class MainActivity : ComponentActivity() {
         var showNowPlaying by remember { mutableStateOf(false) }
         var showQueue by remember { mutableStateOf(false) }
         var showSleepTimer by remember { mutableStateOf(false) }
+        var songForPlaylistOptions by remember { mutableStateOf<AudioTrack?>(null) }
         var sleepTimerMinutes by remember { mutableStateOf(0) }
         var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
         var liveDuration by remember(currentTitle) { mutableLongStateOf(currentDuration) }
@@ -329,6 +354,7 @@ class MainActivity : ComponentActivity() {
                 delay(500)
             }
         }
+        val currentPlaylistRevision = playlistRevision
         val visibleSongs = songs.withIndex().filter { (_, song) ->
             val matchesSearch = song.title.contains(searchQuery, true) || song.artist.contains(searchQuery, true)
             val matchesLibrary = when (selectedLibrary) {
@@ -383,7 +409,10 @@ class MainActivity : ComponentActivity() {
                                 contentScale = ContentScale.Crop
                             )
                             Spacer(Modifier.size(11.dp))
-                            Column(modifier = Modifier.weight(1f).clickable { onPlaySong(originalIndex) }) {
+                            Column(modifier = Modifier.weight(1f).combinedClickable(
+                                onClick = { onPlaySong(originalIndex) },
+                                onLongClick = { songForPlaylistOptions = song }
+                            )) {
                                 Text(song.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 Text("${song.artist}  •  ${formatDuration(song.durationMs)}", color = Muted, fontSize = 11.sp, maxLines = 1)
                             }
@@ -536,6 +565,45 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+        if (songForPlaylistOptions != null) {
+            val selectedSong = songForPlaylistOptions!!
+            AlertDialog(
+                onDismissRequest = { songForPlaylistOptions = null },
+                title = { Text("Manage playlist") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(selectedSong.title, color = Muted, fontSize = 12.sp)
+                        if (selectedLibrary !in listOf("All Songs", "Favourites") &&
+                            playlistUris(selectedLibrary).contains(selectedSong.uri.toString())) {
+                            Text("Remove from $selectedLibrary", color = Gold,
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    onRemoveSongFromPlaylist(selectedSong, selectedLibrary)
+                                    songForPlaylistOptions = null
+                                }.padding(vertical = 9.dp))
+                        }
+                        if (playlistNames.isEmpty()) {
+                            Text("Create a playlist first to add songs.", color = Muted)
+                        } else {
+                            Text("Add to playlist", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            playlistNames.forEach { name ->
+                                val alreadyAdded = playlistUris(name).contains(selectedSong.uri.toString())
+                                Text(
+                                    if (alreadyAdded) "✓ $name (already added)" else "＋ $name",
+                                    color = if (alreadyAdded) Muted else Gold,
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !alreadyAdded) {
+                                        onAddSongToPlaylist(selectedSong, name)
+                                        songForPlaylistOptions = null
+                                    }.padding(vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { songForPlaylistOptions = null }) { Text("Done") }
+                }
+            )
         }
         if (showCreatePlaylist) {
             AlertDialog(
