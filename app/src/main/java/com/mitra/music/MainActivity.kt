@@ -154,7 +154,10 @@ class MainActivity : ComponentActivity() {
                     onlineMessage = onlineMessage,
                     isOnlineMode = isOnlineMode,
                     onSearchChange = { searchQuery = it },
-                    onModeChange = { isOnlineMode = it },
+                    onModeChange = { enabled ->
+                        isOnlineMode = enabled
+                        if (enabled && onlineResults.isEmpty() && !onlineLoading) loadOnlineMusic()
+                    },
                     onOnlineSearch = { query -> searchOnlineMusic(query) },
                     onPlayOnline = { track -> playOnlineTrack(track) },
                     onSelectLibrary = { selectedLibrary = it },
@@ -181,21 +184,29 @@ class MainActivity : ComponentActivity() {
 
     private fun searchOnlineMusic(query: String) {
         val term = query.trim()
-        if (term.length < 2) {
-            onlineMessage = "Type at least 2 letters to search."
+        if (term.isNotEmpty() && term.length < 2) {
+            onlineMessage = "Type at least 2 letters, or leave it blank to browse all songs."
             return
         }
+        loadOnlineMusic(term.ifBlank { null })
+    }
+
+    private fun loadOnlineMusic(term: String? = null) {
         activityScope.launch {
             onlineLoading = true
-            onlineMessage = "Searching free-licensed music…"
+            onlineMessage = if (term.isNullOrBlank()) "Finding playable songs in all languages…" else "Searching songs…"
             onlineResults.clear()
             try {
-                val found = InternetArchiveCatalog.search(term)
+                val found = if (term.isNullOrBlank()) InternetArchiveCatalog.browse()
+                    else InternetArchiveCatalog.search(term)
                 onlineResults.addAll(found)
-                onlineMessage = if (found.isEmpty()) "No playable tracks found. Try another title or artist."
-                    else "${found.size} playable tracks • Internet Archive • license checked."
-            } catch (_: Exception) {
-                onlineMessage = "Online search failed. Check your internet and try again."
+                onlineMessage = if (found.isEmpty()) {
+                    "No licensed MP3 tracks found right now. Try Refresh or another search."
+                } else {
+                    "${found.size} playable tracks • All languages • License checked."
+                }
+            } catch (error: Exception) {
+                onlineMessage = "Could not load online songs. Check internet and tap Refresh."
             } finally {
                 onlineLoading = false
             }
@@ -462,9 +473,15 @@ class MainActivity : ComponentActivity() {
                     label = { Text(if (isOnlineMode) "Search free-licensed music" else "Search songs or artists") }
                 )
                 if (isOnlineMode) {
-                    TextButton(onClick = { onOnlineSearch(searchQuery) }, enabled = !onlineLoading) {
-                        Text(if (onlineLoading) "Searching…" else "Search online")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { onOnlineSearch(searchQuery) }, enabled = !onlineLoading) {
+                            Text(if (onlineLoading) "Loading…" else "Search online")
+                        }
+                        TextButton(onClick = { onOnlineSearch("") }, enabled = !onlineLoading) {
+                            Text("Refresh / All Songs")
+                        }
                     }
+                    Text("Discover songs in all languages", color = Gold, fontSize = 11.sp)
                     Text(onlineMessage, color = Muted, fontSize = 11.sp)
                 } else {
                     Spacer(Modifier.height(10.dp))
