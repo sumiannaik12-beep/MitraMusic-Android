@@ -197,16 +197,21 @@ class MainActivity : ComponentActivity() {
             onlineMessage = if (term.isNullOrBlank()) "Finding playable songs in all languages…" else "Searching songs…"
             onlineResults.clear()
             try {
-                val found = if (term.isNullOrBlank()) InternetArchiveCatalog.browse()
+                // Audius is the primary open music catalog; Internet Archive is a fallback.
+                val audius = if (term.isNullOrBlank()) AudiusCatalog.browse()
+                    else AudiusCatalog.search(term)
+                val found = if (audius.isNotEmpty()) audius else {
+                    if (term.isNullOrBlank()) InternetArchiveCatalog.browse()
                     else InternetArchiveCatalog.search(term)
+                }
                 onlineResults.addAll(found)
-                onlineMessage = if (found.isEmpty()) {
-                    "No licensed MP3 tracks found right now. Try Refresh or another search."
-                } else {
-                    "${found.size} playable tracks • All languages • License checked."
+                onlineMessage = when {
+                    found.isEmpty() -> "No playable tracks returned by music catalogs. Check internet and Refresh."
+                    audius.isNotEmpty() -> "${found.size} tracks • Audius open music catalog."
+                    else -> "${found.size} tracks • Internet Archive catalog."
                 }
             } catch (error: Exception) {
-                onlineMessage = "Could not load online songs. Check internet and tap Refresh."
+                onlineMessage = "Online catalog is unavailable right now. Check internet and tap Refresh."
             } finally {
                 onlineLoading = false
             }
