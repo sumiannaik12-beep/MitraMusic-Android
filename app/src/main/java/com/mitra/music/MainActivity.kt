@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var onlineLoading by mutableStateOf(false)
     private var onlineMessage by mutableStateOf("Search music shared under free licenses.")
+    private var streamingQuality by mutableStateOf(preferences.getString("streaming_quality", "Auto") ?: "Auto")
     private var isOnlineMode by mutableStateOf(false)
     private var currentTitle by mutableStateOf("Nothing playing")
     private var isPlaying by mutableStateOf(false)
@@ -153,6 +154,11 @@ class MainActivity : ComponentActivity() {
                     onlineLoading = onlineLoading,
                     onlineMessage = onlineMessage,
                     isOnlineMode = isOnlineMode,
+                    streamingQuality = streamingQuality,
+                    onStreamingQualityChange = { quality ->
+                        streamingQuality = quality
+                        preferences.edit().putString("streaming_quality", quality).apply()
+                    },
                     onSearchChange = { searchQuery = it },
                     onModeChange = { enabled ->
                         isOnlineMode = enabled
@@ -406,6 +412,8 @@ class MainActivity : ComponentActivity() {
         onlineLoading: Boolean,
         onlineMessage: String,
         isOnlineMode: Boolean,
+        streamingQuality: String,
+        onStreamingQualityChange: (String) -> Unit,
         onSearchChange: (String) -> Unit,
         onModeChange: (Boolean) -> Unit,
         onOnlineSearch: (String) -> Unit,
@@ -430,6 +438,7 @@ class MainActivity : ComponentActivity() {
         var showNowPlaying by remember { mutableStateOf(false) }
         var showQueue by remember { mutableStateOf(false) }
         var showSleepTimer by remember { mutableStateOf(false) }
+        var showQualityDialog by remember { mutableStateOf(false) }
         var songForPlaylistOptions by remember { mutableStateOf<AudioTrack?>(null) }
         var sleepTimerMinutes by remember { mutableStateOf(0) }
         var livePosition by remember(currentTitle) { mutableLongStateOf(currentPosition) }
@@ -465,9 +474,11 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(14.dp))
                 Text("Your music.\nYour world.", color = Color.White, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     LibraryChip("On Device", !isOnlineMode) { onModeChange(false) }
                     LibraryChip("Free Online", isOnlineMode) { onModeChange(true) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showQualityDialog = true }) { Text("Quality: $streamingQuality", color = Gold, fontSize = 11.sp) }
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -637,6 +648,32 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(12.dp))
                 }
             }
+        }
+        if (showQualityDialog) {
+            AlertDialog(
+                onDismissRequest = { showQualityDialog = false },
+                title = { Text("Streaming quality") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Auto", "Standard (128 kbps)", "High (320 kbps)", "Lossless").forEach { quality ->
+                            Text(
+                                (if (streamingQuality == quality) "✓  " else "") + quality,
+                                color = if (streamingQuality == quality) Gold else Color.White,
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    onStreamingQualityChange(quality)
+                                    showQualityDialog = false
+                                }.padding(vertical = 9.dp)
+                            )
+                        }
+                        Text(
+                            "The selected preference is saved. Actual bitrate/format depends on the label's licensed stream variants; current open catalogs may provide only one stream.",
+                            color = Muted,
+                            fontSize = 11.sp
+                        )
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showQualityDialog = false }) { Text("Close") } }
+            )
         }
         if (showSleepTimer) {
             AlertDialog(
