@@ -119,6 +119,6 @@ internal object InternetArchiveCatalog {
             }
             if (tracks.size >= 15) break
         }
-        tracks
+        return tracks
     }
 }
