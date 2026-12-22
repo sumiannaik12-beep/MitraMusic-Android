@@ -2,6 +2,8 @@ package com.mitra.music
 
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -76,7 +78,7 @@ internal object InternetArchiveCatalog {
         // Verify a small batch concurrently instead of waiting on each item serially.
         return kotlinx.coroutines.coroutineScope {
             (0 until docs.length().coerceAtMost(rows)).map { index ->
-                kotlinx.coroutines.async(Dispatchers.IO) {
+                async(Dispatchers.IO) {
                     val doc = docs.optJSONObject(index) ?: return@async null
                     val identifier = doc.optString("identifier")
                     if (identifier.isBlank()) return@async null
@@ -116,7 +118,7 @@ internal object InternetArchiveCatalog {
                         null
                     }
                 }
-            }.mapNotNull { it.await() }.take(15)
+            }.awaitAll().filterNotNull().take(15)
         }
     }
 }
