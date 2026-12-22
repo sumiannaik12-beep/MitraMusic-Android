@@ -305,6 +305,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     @androidx.compose.runtime.Composable
     private fun MitraMusicHome(
         songs: List<AudioTrack>,
