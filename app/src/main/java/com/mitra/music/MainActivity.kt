@@ -77,7 +77,7 @@ private fun formatDuration(durationMs: Long): String {
 }
 
 private data class AudioTrack(val title: String, val artist: String, val durationMs: Long, val uri: Uri, val coverUri: Uri?)
-private data class OnlineTrack(
+internal data class OnlineTrack(
     val title: String,
     val artist: String,
     val streamUrl: String,
