@@ -49,14 +49,16 @@ internal object InternetArchiveCatalog {
 
     suspend fun search(term: String): List<OnlineTrack> = withContext(Dispatchers.IO) {
         val safeTerm = term.trim().take(80)
-        val query = "mediatype:audio AND (title:\"$safeTerm\" OR creator:\"$safeTerm\") AND " +
-            "(licenseurl:http*creativecommons.org/licenses/by/* OR " +
-            "licenseurl:http*creativecommons.org/licenses/by-sa/* OR " +
-            "licenseurl:http*creativecommons.org/publicdomain/zero/* OR " +
-            "licenseurl:http*creativecommons.org/publicdomain/mark/1.0*)"
+        // Search broadly by audio title/creator first. License URL wildcards are
+        // inconsistent in the Archive search index, so verify the exact license
+        // against each item's metadata below before showing any result.
+        val escapedTerm = safeTerm.replace(Regex("""[+\\-&|!(){}\\[\\]^\\"~*?:\\\\/]"""), " ")
+            .replace(Regex("""\\s+"""), " ")
+            .trim()
+        val query = "mediatype:audio AND (title:\"$escapedTerm\" OR creator:\"$escapedTerm\")"
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val searchUrl = "https://archive.org/advancedsearch.php?q=$encodedQuery" +
-            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&rows=12&page=1&output=json"
+            "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&rows=50&page=1&output=json"
         val docs = JSONObject(request(searchUrl))
             .optJSONObject("response")?.optJSONArray("docs") ?: return@withContext emptyList()
         val tracks = mutableListOf<OnlineTrack>()
